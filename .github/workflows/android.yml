@@ -20,7 +20,7 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Obter ficheiros do repositório
+      - name: Obter código do repositório
         uses: actions/checkout@v4
 
       - name: Configurar Java 17
@@ -34,18 +34,17 @@ jobs:
         with:
           gradle-version: '9.3.1'
 
-      - name: Configurar Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Verificar Android SDK
+        run: |
+          echo "ANDROID_HOME=$ANDROID_HOME"
+          echo "ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT"
+          which sdkmanager
+          sdkmanager --version
 
-      - name: Aceitar licenças Android
+      - name: Aceitar licenças e instalar SDK
         run: |
           yes | sdkmanager --licenses || true
-
-      - name: Instalar Android SDK 37
-        run: |
-          sdkmanager "platform-tools"
-          sdkmanager "platforms;android-37"
-          sdkmanager "build-tools;37.0.0"
+          sdkmanager "platform-tools" "platforms;android-37" "build-tools;37.0.0"
 
       - name: Localizar e extrair projecto
         run: |
@@ -55,12 +54,9 @@ jobs:
 
           if [ ! -f "$ZIP_FILE" ]; then
             echo "ERRO: ZIP não encontrado: $ZIP_FILE"
-            echo "Ficheiros disponíveis:"
             ls -la
             exit 1
           fi
-
-          echo "ZIP encontrado: $ZIP_FILE"
 
           mkdir -p extracted
           unzip -q "$ZIP_FILE" -d extracted
@@ -75,27 +71,22 @@ jobs:
           fi
 
           PROJECT_DIR=$(dirname "$PROJECT_FILE")
-
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
 
-          echo "Projecto localizado em: $PROJECT_DIR"
-
           if [ ! -f "$PROJECT_DIR/app/build.gradle.kts" ]; then
-            echo "ERRO: Módulo app não encontrado."
+            echo "ERRO: módulo app não encontrado."
             exit 1
           fi
 
-          echo "Estrutura Android encontrada."
+          echo "Projecto RAIO-X localizado!"
 
-      - name: Verificar configuração
+      - name: Verificar projecto
         run: |
-          echo "A verificar projecto RAIO-X..."
           echo "Directório: $PROJECT_DIR"
-          ls -la
           gradle --version
         working-directory: ${{ env.PROJECT_DIR }}
 
-      - name: Compilar APK Debug
+      - name: Compilar APK
         run: |
           gradle --no-daemon :app:assembleDebug --stacktrace
         working-directory: ${{ env.PROJECT_DIR }}
@@ -109,11 +100,8 @@ jobs:
             exit 1
           fi
 
-          echo "================================"
-          echo "RAIO-X COMPILADO COM SUCESSO!"
-          echo "================================"
-
           ls -lh "$APK"
+          echo "RAIO-X COMPILADO COM SUCESSO!"
         working-directory: ${{ env.PROJECT_DIR }}
 
       - name: Publicar APK
