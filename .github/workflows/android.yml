@@ -20,7 +20,7 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Obter código
+      - name: Obter código do repositório
         uses: actions/checkout@v4
 
       - name: Configurar Java 17
@@ -49,29 +49,28 @@ jobs:
 
           if [ -z "$SDKMANAGER" ]; then
             echo "ERRO: sdkmanager não encontrado."
-            find "$ANDROID_HOME" -maxdepth 4 -type f -name sdkmanager
+            find "$ANDROID_HOME" -maxdepth 5 -type f -name sdkmanager
             exit 1
           fi
 
-          chmod +x "$SDKMANAGER"
-
           echo "SDKMANAGER encontrado: $SDKMANAGER"
-
           echo "SDKMANAGER=$SDKMANAGER" >> "$GITHUB_ENV"
 
-          "$SDKMANAGER" --version
+          bash "$SDKMANAGER" --version
 
-      - name: Instalar componentes Android
+      - name: Aceitar licenças e instalar Android SDK
         run: |
           set -e
 
-          yes | "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --licenses || true
+          yes | bash "$SDKMANAGER" \
+            --sdk_root="$ANDROID_HOME" --licenses || true
 
-          "$SDKMANAGER" --sdk_root="$ANDROID_HOME" \
+          bash "$SDKMANAGER" \
+            --sdk_root="$ANDROID_HOME" \
             "platform-tools" \
             "platforms;android-37"
 
-      - name: Extrair projecto RAIO-X
+      - name: Localizar e extrair projecto
         run: |
           set -e
 
@@ -84,6 +83,8 @@ jobs:
             exit 1
           fi
 
+          echo "ZIP encontrado!"
+
           mkdir -p extracted
           unzip -q "$ZIP_FILE" -d extracted
 
@@ -92,29 +93,37 @@ jobs:
             | head -n 1)
 
           if [ -z "$PROJECT_FILE" ]; then
-            echo "ERRO: Ficheiro settings.gradle não encontrado."
+            echo "ERRO: settings.gradle não encontrado."
             exit 1
           fi
 
           PROJECT_DIR=$(dirname "$PROJECT_FILE")
 
           if [ ! -f "$PROJECT_DIR/app/build.gradle.kts" ]; then
-            echo "ERRO: Módulo app não encontrado."
+            echo "ERRO: módulo app não encontrado."
             exit 1
           fi
 
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
 
-          echo "Projecto localizado: $PROJECT_DIR"
+          echo "Projecto RAIO-X localizado em: $PROJECT_DIR"
 
-      - name: Verificar projecto
+      - name: Verificar ambiente
         run: |
-          echo "A preparar compilação..."
+          echo "Java:"
+          java -version
+
+          echo "Gradle:"
           gradle --version
+
+          echo "Android SDK:"
+          echo "$ANDROID_HOME"
+
+          echo "Projecto:"
           ls -la
         working-directory: ${{ env.PROJECT_DIR }}
 
-      - name: Compilar APK
+      - name: Compilar APK Debug
         run: |
           gradle --no-daemon :app:assembleDebug --stacktrace
         working-directory: ${{ env.PROJECT_DIR }}
@@ -128,7 +137,10 @@ jobs:
             exit 1
           fi
 
+          echo "================================"
           echo "RAIO-X COMPILADO COM SUCESSO!"
+          echo "================================"
+
           ls -lh "$APK"
         working-directory: ${{ env.PROJECT_DIR }}
 
