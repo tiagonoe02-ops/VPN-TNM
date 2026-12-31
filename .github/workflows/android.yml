@@ -20,7 +20,7 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Obter código do repositório
+      - name: Obter código
         uses: actions/checkout@v4
 
       - name: Configurar Java 17
@@ -34,19 +34,44 @@ jobs:
         with:
           gradle-version: '9.3.1'
 
-      - name: Verificar Android SDK
+      - name: Localizar Android SDK
         run: |
-          echo "ANDROID_HOME=$ANDROID_HOME"
-          echo "ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT"
-          which sdkmanager
-          sdkmanager --version
+          set -e
 
-      - name: Aceitar licenças e instalar SDK
+          export ANDROID_HOME="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          export ANDROID_SDK_ROOT="$ANDROID_HOME"
+
+          echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$ANDROID_HOME" >> "$GITHUB_ENV"
+
+          SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" \
+            -type f -name sdkmanager | sort -V | tail -n 1)
+
+          if [ -z "$SDKMANAGER" ]; then
+            echo "ERRO: sdkmanager não encontrado."
+            find "$ANDROID_HOME" -maxdepth 4 -type f -name sdkmanager
+            exit 1
+          fi
+
+          chmod +x "$SDKMANAGER"
+
+          echo "SDKMANAGER encontrado: $SDKMANAGER"
+
+          echo "SDKMANAGER=$SDKMANAGER" >> "$GITHUB_ENV"
+
+          "$SDKMANAGER" --version
+
+      - name: Instalar componentes Android
         run: |
-          yes | sdkmanager --licenses || true
-          sdkmanager "platform-tools" "platforms;android-37" "build-tools;37.0.0"
+          set -e
 
-      - name: Localizar e extrair projecto
+          yes | "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --licenses || true
+
+          "$SDKMANAGER" --sdk_root="$ANDROID_HOME" \
+            "platform-tools" \
+            "platforms;android-37"
+
+      - name: Extrair projecto RAIO-X
         run: |
           set -e
 
@@ -54,6 +79,7 @@ jobs:
 
           if [ ! -f "$ZIP_FILE" ]; then
             echo "ERRO: ZIP não encontrado: $ZIP_FILE"
+            echo "Ficheiros disponíveis:"
             ls -la
             exit 1
           fi
@@ -66,24 +92,26 @@ jobs:
             | head -n 1)
 
           if [ -z "$PROJECT_FILE" ]; then
-            echo "ERRO: settings.gradle não encontrado."
+            echo "ERRO: Ficheiro settings.gradle não encontrado."
             exit 1
           fi
 
           PROJECT_DIR=$(dirname "$PROJECT_FILE")
-          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
 
           if [ ! -f "$PROJECT_DIR/app/build.gradle.kts" ]; then
-            echo "ERRO: módulo app não encontrado."
+            echo "ERRO: Módulo app não encontrado."
             exit 1
           fi
 
-          echo "Projecto RAIO-X localizado!"
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+
+          echo "Projecto localizado: $PROJECT_DIR"
 
       - name: Verificar projecto
         run: |
-          echo "Directório: $PROJECT_DIR"
+          echo "A preparar compilação..."
           gradle --version
+          ls -la
         working-directory: ${{ env.PROJECT_DIR }}
 
       - name: Compilar APK
@@ -100,8 +128,8 @@ jobs:
             exit 1
           fi
 
-          ls -lh "$APK"
           echo "RAIO-X COMPILADO COM SUCESSO!"
+          ls -lh "$APK"
         working-directory: ${{ env.PROJECT_DIR }}
 
       - name: Publicar APK
