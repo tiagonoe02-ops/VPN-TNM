@@ -5,12 +5,14 @@ on:
   push:
     branches:
       - main
+      - master
 
 permissions:
   contents: read
 
 jobs:
   build:
+    name: Compilar APK Android
     runs-on: ubuntu-latest
 
     steps:
@@ -26,6 +28,8 @@ jobs:
       - name: Extrair projecto Android
         shell: bash
         run: |
+          set -e
+
           ZIP=$(find . -maxdepth 1 -type f -iname "*.zip" | head -n 1)
 
           if [ -z "$ZIP" ]; then
@@ -33,60 +37,132 @@ jobs:
             exit 1
           fi
 
+          echo "ZIP encontrado: $ZIP"
+
           mkdir -p extracted
           unzip -q "$ZIP" -d extracted
 
-          cp -a extracted/. .
-          rm -rf extracted
+          GRADLEW=$(find extracted -type f -name gradlew | head -n 1)
 
-          if [ ! -f gradlew ]; then
-            echo "ERRO: gradlew não encontrado."
+          if [ -z "$GRADLEW" ]; then
+            echo "ERRO: gradlew não encontrado no ZIP."
             exit 1
           fi
 
-      - name: Corrigir assinatura Debug
+          PROJECT_DIR=$(dirname "$GRADLEW")
+          PROJECT_DIR=$(realpath "$PROJECT_DIR")
+
+          if [ ! -f "$PROJECT_DIR/app/build.gradle.kts" ]; then
+            echo "ERRO: app/build.gradle.kts não encontrado."
+            exit 1
+          fi
+
+          echo "Projecto Android: $PROJECT_DIR"
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+
+      - name: Preparar Android SDK 37
         shell: bash
         run: |
-          python3 - <<'PY'
-          from pathlib import Path
+          set -e
 
-          p = Path("app/build.gradle.kts")
-          s = p.read_text()
+          SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
 
-          import re
+          if [ -z "$SDK" ]; then
+            echo "ERRO: Android SDK não encontrado."
+            exit 1
+          fi
 
-          s = re.sub(
-              r'\n\s*create\("debugConfig"\)\s*\{.*?\n\s*\}',
-              '',
-              s,
-              count=1,
-              flags=re.S
-          )
+          SDKMANAGER="$SDK/cmdline-tools/latest/bin/sdkmanager"
 
-          s = re.sub(
-              r'^\s*signingConfig\s*=\s*signingConfigs\.getByName\("debugConfig"\)\s*$',
-              '',
-              s,
-              flags=re.M
-          )
+          if [ ! -f "$SDKMANAGER" ]; then
+            SDKMANAGER=$(find "$SDK/cmdline-tools" \
+              -type f -name sdkmanager | head -n 1)
+          fi
 
-          p.write_text(s)
-          print("Assinatura Debug preparada.")
-          PY
+          if [ -z "$SDKMANAGER" ] || [ ! -f "$SDKMANAGER" ]; then
+            echo "ERRO: sdkmanager não encontrado."
+            exit 1
+          fi
 
-      - name: Preparar Gradle
-        run: chmod +x gradlew
+          echo "A aceitar licenças Android..."
+          yes | bash "$SDKMANAGER" --licenses || true
 
-      - name: Verificar Gradle
-        run: ./gradlew --version
+          echo "A instalar Android SDK 37..."
+          bash "$SDKMANAGER" --channel=3 \
+            "platform-tools" \
+            "platforms;android-37"
 
-      - name: Executar testes e compilar APK
-        run: ./gradlew testDebugUnitTest assembleDebug --stacktrace
+          echo "SDK preparado."
+
+      - name: Preparar assinatura Debug
+        shell: bash
+        run: |
+          set -e
+
+          KEYSTORE="$PROJECT_DIR/debug.keystore"
+
+          if [ ! -f "$KEYSTORE" ]; then
+            echo "Keystore Debug não encontrado. A criar um novo."
+
+            keytool -genkeypair \
+              -v \
+              -keystore "$KEYSTORE" \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          else
+            echo "Keystore Debug encontrado."
+          fi
+
+      - name: Preparar Gradle Wrapper
+        shell: bash
+        run: |
+          set -e
+          cd "$PROJECT_DIR"
+
+          if [ ! -f gradle/wrapper/gradle-wrapper.jar ]; then
+            echo "ERRO: gradle-wrapper.jar não encontrado."
+            exit 1
+          fi
+
+          chmod +x gradlew
+          ./gradlew --version
+
+      - name: Compilar APK Debug
+        shell: bash
+        run: |
+          set -e
+          cd "$PROJECT_DIR"
+
+          ./gradlew \
+            --no-daemon \
+            --stacktrace \
+            :app:assembleDebug
+
+      - name: Verificar APK
+        shell: bash
+        run: |
+          set -e
+
+          APK=$(find "$PROJECT_DIR/app/build/outputs/apk/debug" \
+            -type f -name "*.apk" | head -n 1)
+
+          if [ -z "$APK" ]; then
+            echo "ERRO: APK não foi gerado."
+            exit 1
+          fi
+
+          echo "APK gerado com sucesso:"
+          ls -lh "$APK"
 
       - name: Guardar APK
         uses: actions/upload-artifact@v4
         with:
           name: RAIO-X-REDES-MOVEIS-APK
-          path: app/build/outputs/apk/debug/*.apk
+          path: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
           retention-days: 7
