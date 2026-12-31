@@ -1,0 +1,125 @@
+name: RAIO-X Android APK
+
+on:
+  push:
+    branches:
+      - principal
+      - main
+      - master
+
+  pull_request:
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Compilar RAIO-X
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Obter ficheiros do repositório
+        uses: actions/checkout@v4
+
+      - name: Configurar Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Configurar Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.3.1'
+
+      - name: Configurar Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Aceitar licenças Android
+        run: |
+          yes | sdkmanager --licenses || true
+
+      - name: Instalar Android SDK 37
+        run: |
+          sdkmanager "platform-tools"
+          sdkmanager "platforms;android-37"
+          sdkmanager "build-tools;37.0.0"
+
+      - name: Localizar e extrair projecto
+        run: |
+          set -e
+
+          ZIP_FILE="forte-x-redes-móveis (1).zip"
+
+          if [ ! -f "$ZIP_FILE" ]; then
+            echo "ERRO: ZIP não encontrado: $ZIP_FILE"
+            echo "Ficheiros disponíveis:"
+            ls -la
+            exit 1
+          fi
+
+          echo "ZIP encontrado: $ZIP_FILE"
+
+          mkdir -p extracted
+          unzip -q "$ZIP_FILE" -d extracted
+
+          PROJECT_FILE=$(find extracted -type f \
+            \( -name "settings.gradle.kts" -o -name "settings.gradle" \) \
+            | head -n 1)
+
+          if [ -z "$PROJECT_FILE" ]; then
+            echo "ERRO: settings.gradle não encontrado."
+            exit 1
+          fi
+
+          PROJECT_DIR=$(dirname "$PROJECT_FILE")
+
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+
+          echo "Projecto localizado em: $PROJECT_DIR"
+
+          if [ ! -f "$PROJECT_DIR/app/build.gradle.kts" ]; then
+            echo "ERRO: Módulo app não encontrado."
+            exit 1
+          fi
+
+          echo "Estrutura Android encontrada."
+
+      - name: Verificar configuração
+        run: |
+          echo "A verificar projecto RAIO-X..."
+          echo "Directório: $PROJECT_DIR"
+          ls -la
+          gradle --version
+        working-directory: ${{ env.PROJECT_DIR }}
+
+      - name: Compilar APK Debug
+        run: |
+          gradle --no-daemon :app:assembleDebug --stacktrace
+        working-directory: ${{ env.PROJECT_DIR }}
+
+      - name: Verificar APK
+        run: |
+          APK="app/build/outputs/apk/debug/app-debug.apk"
+
+          if [ ! -f "$APK" ]; then
+            echo "ERRO: APK não encontrado."
+            exit 1
+          fi
+
+          echo "================================"
+          echo "RAIO-X COMPILADO COM SUCESSO!"
+          echo "================================"
+
+          ls -lh "$APK"
+        working-directory: ${{ env.PROJECT_DIR }}
+
+      - name: Publicar APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: RAIO-X-Android-APK
+          path: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 7
